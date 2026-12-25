@@ -1,0 +1,70 @@
+# --- Environment and secrets (ENF-08) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+infra/certs/*
+!infra/certs/.gitkeep
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+staticfiles/
+media/
+
+# --- Node / Angular ---
+node_modules/
+dist/
+.angular/
+coverage/
+*.tsbuildinfo
+
+# --- Playwright / e2e ---
+test-results/
+playwright-report/
+e2e/.auth/
+
+# --- Dictation benchmark recordings: the owner's voice, never committed (D-62) ---
+ai-service/eval/dictation/*.webm
+ai-service/eval/dictation/*.ogg
+ai-service/eval/dictation/*.wav
+ai-service/eval/dictation/*.m4a
+ai-service/eval/dictation/*.mp4
+
+# --- Backups and dumps (never commit real data) ---
+backups/
+*.dump
+*.sql.gz
+*.gpg
+
+# --- Local quality-gate stamps (make check, make e2e) ---
+.make-check.ok
+.make-check.pending
+.make-e2e.ok
+
+# --- AI evaluation outputs ---
+ai-service/eval/out/
+# T-58: k6 and Lighthouse CI working folders (the reports land in docs/reports/)
+e2e/perf/out/
+.lighthouseci/
+
+# --- OS / IDE ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

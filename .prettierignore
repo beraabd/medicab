@@ -1,0 +1,16 @@
+# Source-of-truth documents: never reformatted (whitespace-only diffs would hide real changes).
+docs/cahier-des-charges.md
+docs/DECISIONS.md
+docs/mockups/
+
+# Generated or vendored.
+frontend/src/app/core/api/
+backend/openapi.yaml
+docs/reports/tracabilite.md
+node_modules/
+dist/
+coverage/
+.angular/
+
+# Django templates: `{% … %}` tags are not HTML that Prettier can parse.
+backend/**/templates/

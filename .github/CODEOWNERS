@@ -1,0 +1,41 @@
+# Code owners: GitHub asks these people to review every pull request that touches their files.
+# The last matching line wins, so the most specific paths are at the bottom.
+# TODO: add the remaining 4 teammates (2 backend, 1 frontend, 1 AI) once their GitHub usernames are ready.
+
+# Default: DevOps reviews whatever is not listed below.
+*                                   @beraabd @lamzilyoussama
+
+# --- DevOps ---------------------------------------------------------------
+/.github/                           @beraabd @lamzilyoussama
+/infra/                             @lamzilyoussama @beraabd
+/compose.yaml                       @beraabd @lamzilyoussama
+/Makefile                           @beraabd @lamzilyoussama
+/scripts/                           @beraabd @lamzilyoussama
+**/Dockerfile                       @lamzilyoussama @beraabd
+**/.dockerignore                    @lamzilyoussama @beraabd
+
+# --- Backend (Django) -----------------------------------------------------
+# TODO: replace @beraabd with Backend 1 & Backend 2 once their usernames are added.
+/backend/                           @beraabd
+/backend/openapi.yaml               @boudilanas132-max @beraabd
+
+# --- AI -------------------------------------------------------------------
+# TODO: add AI 2 alongside @Mamine197 once their username is added.
+/ai-service/                        @Mamine197
+/backend/ai_gateway/                @Mamine197
+/backend/predictions/               @Mamine197
+/docs/reports/eval-*                @Mamine197
+
+# --- Frontend (Angular) ---------------------------------------------------
+# TODO: add Frontend 2 alongside @boudilanas132-max once their username is added.
+/frontend/                          @boudilanas132-max
+/frontend/src/app/core/api/         @boudilanas132-max
+
+# --- QA -------------------------------------------------------------------
+/e2e/                               @Zakaria-Laalyej
+/docs/reports/                      @Zakaria-Laalyej
+
+# The Dockerfiles stay with DevOps even inside the service folders.
+/backend/Dockerfile                 @lamzilyoussama @beraabd
+/ai-service/Dockerfile              @lamzilyoussama @beraabd
+/frontend/Dockerfile                @lamzilyoussama @beraabd

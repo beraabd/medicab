@@ -1,0 +1,54 @@
+name: Anomalie
+description: Signaler un comportement incorrect (cahier §13.2)
+title: 'fix: '
+labels: [bug]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Gravité (§13.2)
+      options:
+        - Bloquante
+        - Majeure
+        - Mineure
+        - Cosmétique
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Partie concernée
+      options:
+        - backend
+        - frontend
+        - ai
+        - devops
+        - e2e / tests
+    validations:
+      required: true
+  - type: input
+    id: requirement
+    attributes:
+      label: Exigence(s) concernée(s)
+      placeholder: EF-27, RG-08…
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: |
+        1. Se connecter avec secretariat@medicab.test
+        2. Ouvrir l’agenda…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Résultat attendu / résultat obtenu
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Journaux ou captures (`make logs`, console du navigateur)
+      description: Jamais de données patient réelles ni de secret.
+      render: text

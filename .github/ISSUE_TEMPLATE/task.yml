@@ -1,0 +1,37 @@
+name: Tâche / fonctionnalité
+description: Une tâche du planning (T-xx) ou une évolution
+title: 'feat: '
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Partie concernée
+      options:
+        - backend
+        - frontend
+        - ai
+        - devops
+        - e2e / tests
+    validations:
+      required: true
+  - type: input
+    id: requirement
+    attributes:
+      label: Tâche et exigences
+      placeholder: T-xx — EF-xx, RG-xx, ENF-xx
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Ce qu’il faut faire et pourquoi.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Critères de fin
+      placeholder: |
+        - [ ] Tests nominal, erreurs, permissions, cas limites
+        - [ ] make check vert

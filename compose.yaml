@@ -1,0 +1,337 @@
+# MediCAB stack (T-05, cahier §10 and §12, ENF-02, ENF-22, OBJ-08, D-27 → D-29).
+# Start with `make up` (creates .env and its secrets, then `docker compose up --build --wait`).
+#
+# Networks:
+#   internal  — no Internet, no published port: backend, worker, beat, postgres, redis,
+#               ai-service, mailpit.
+#   public    — the only network with published ports: nginx (443, 80 → 443), mailpit UI (127.0.0.1).
+#   ai-egress — ai-service only, to reach Ollama running natively on the host (D-29).
+#   metrics   — no Internet (T-64, D-66): Prometheus scrapes /metrics of the backend and the
+#               ai-service; Grafana reads Prometheus. Never postgres, redis or mailpit.
+#
+# Optional profile `monitoring` (`make up MONITORING=1`): Prometheus + Grafana (ENF-26). Off by
+# default: `make up` starts exactly the same services and ports without it.
+
+name: medicab
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '3' }
+
+# Django settings of the backend image, shared by the API and the Celery services (T-56).
+x-backend-env: &backend-env # Overrides the value in .env (meant for running Django on the host).
+  DJANGO_SETTINGS_MODULE: config.settings.prod
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/1
+  AI_SERVICE_URL: http://ai-service:8001
+  EMAIL_HOST: mailpit
+  EMAIL_PORT: '1025'
+  # Shown on the system-health page (EF-56): the release tag, updated with each release.
+  APP_VERSION: '1.1.0'
+
+services:
+  nginx:
+    <<: *defaults
+    build:
+      context: ./frontend
+      additional_contexts:
+        nginx: ./infra/nginx
+    image: medicab/nginx:local
+    ports:
+      - '443:443'
+      - '80:80'
+    volumes:
+      - ./infra/certs:/etc/nginx/mkcert:ro
+      - tls:/etc/nginx/tls
+      # Django static files (Swagger UI assets), collected by the backend at start.
+      - api-static:/usr/share/nginx/api-static:ro
+    networks: [public, internal]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/healthz']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    <<: *defaults
+    build: ./backend
+    image: medicab/backend:local
+    env_file: .env
+    environment: *backend-env
+    volumes:
+      - api-static:/app/staticfiles
+      # `make backup` files (T-49), read-only: only the date of the last one is shown (EF-56).
+      - ./backups:/backups:ro
+      # No-show forecast (EF-74, D-65): `make train-noshow` writes the model and its metadata.
+      - ml-models:/ml-models
+    # Prometheus counters of the gunicorn workers (multiprocess mode, ENF-26): in memory, fresh
+    # at each start; docker-entrypoint.sh exports PROMETHEUS_MULTIPROC_DIR to it.
+    tmpfs:
+      - /tmp/prometheus-multiproc
+    # `metrics`: scraped by Prometheus when the `monitoring` profile runs (harmless otherwise).
+    networks: [internal, metrics]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # `localhost` (not 127.0.0.1) so the Host header is in DJANGO_ALLOWED_HOSTS. 503 if the DB is down.
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Celery (T-56, D-30): the daily e-mail reminders at 18:00 (EF-66). Same image and settings
+  # as the backend; the entrypoint is celery itself, so collectstatic and migrate run only in
+  # the backend, which the Celery services wait for (healthy = migrations applied).
+  worker:
+    <<: *defaults
+    image: medicab/backend:local
+    env_file: .env
+    environment: *backend-env
+    entrypoint: ['celery', '-A', 'config']
+    command:
+      ['worker', '--loglevel=INFO', '--concurrency=2', '--without-gossip', '--without-mingle']
+    networks: [internal]
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      # The worker answers a broadcast ping through the broker.
+      test:
+        ['CMD-SHELL', 'celery -A config inspect ping -d "celery@$$HOSTNAME" --timeout 5 >/dev/null']
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+
+  beat:
+    <<: *defaults
+    image: medicab/backend:local
+    env_file: .env
+    environment: *backend-env
+    entrypoint: ['celery', '-A', 'config']
+    # The schedule state goes to /tmp: /app is read-only for the app user.
+    command: ['beat', '--loglevel=INFO', '--schedule', '/tmp/celerybeat-schedule']
+    networks: [internal]
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Beat has no probe of its own: it is up while its process runs (PID 1) and it can
+      # reach the broker it publishes the 18:00 job to.
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import os, redis; redis.Redis.from_url(os.environ['CELERY_BROKER_URL'], socket_timeout=4).ping()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  postgres:
+    <<: *defaults
+    # Rebuilt with the OS fixes, runs as `postgres`, no gosu (D-58).
+    build: ./infra/postgres
+    image: medicab/postgres:local
+    # Default max_connections (100) is enough: the backend opens at most 12 (3 gunicorn
+    # workers × 4 threads, one persistent connection per thread, CONN_MAX_AGE 60).
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-medicab}
+      POSTGRES_USER: ${POSTGRES_USER:-medicab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env (lancer make up)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Convenience only: migration common/0001 also creates the extensions (D-31).
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -q']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    <<: *defaults
+    build: ./infra/redis # rebuilt with the OS fixes (D-58)
+    image: medicab/redis:local
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    networks: [internal]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    <<: *defaults
+    build: ./ai-service
+    image: medicab/ai-service:local
+    # Only what the service needs: no database or Django secret (least privilege).
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?AI_SERVICE_TOKEN manquant dans .env (lancer make up)}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-ministral-3:3b}
+      OLLAMA_READ_TIMEOUT: ${OLLAMA_READ_TIMEOUT:-120}
+      AI_DRAFT_TIMEOUT: ${AI_DRAFT_TIMEOUT:-120}
+      # Dictation (T-51, D-59): `auto` = CUDA when the container sees an NVIDIA GPU (only
+      # with infra/compose/gpu.yml, added by `make up` when nvidia-smi works), else CPU.
+      # WHISPER_MODEL: small | medium | large-v3-turbo, chosen with `make eval-dictation` (D-62).
+      AI_DEVICE: ${AI_DEVICE:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+    # Whisper model, downloaded once at first start, then used offline (D-59).
+    volumes:
+      - whisper-models:/models
+    # No `ports`: reachable only from the backend on the internal network (IA-01, D-29).
+    expose: ['8001']
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    # `metrics`: /metrics scraped by Prometheus (profile `monitoring`, D-66).
+    networks: [internal, ai-egress, metrics]
+    healthcheck:
+      # /health always answers 200, Ollama up or down (D-29, IA-04).
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  mailpit:
+    <<: *defaults
+    build: ./infra/mailpit # rebuilt with the OS fixes (D-58)
+    image: medicab/mailpit:local
+    # UI on the host loopback only (D-28). SMTP 1025 stays on the internal network.
+    ports:
+      - '127.0.0.1:8025:8025'
+    networks: [internal, public]
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Optional: Ollama in a container (`docker compose --profile ollama up -d`), then set
+  # OLLAMA_BASE_URL=http://ollama:11434 in .env. By default Ollama runs natively (D-29).
+  ollama:
+    <<: *defaults
+    image: ollama/ollama:0.40.21 # D-64: Ollama of the T-57 evaluation; ministral-3 needs >= 0.13.1
+    profiles: [ollama]
+    volumes:
+      - ollama:/root/.ollama
+    networks: [internal, ai-egress]
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # --- Supervision (T-64, ENF-26, D-66): profile `monitoring`, off by default -------------
+  prometheus:
+    <<: *defaults
+    build: ./infra/prometheus # Alpine package, rebuilt with the OS fixes (D-58, D-38)
+    image: medicab/prometheus:local
+    profiles: [monitoring]
+    # No `ports`: reachable only on `metrics` (Grafana). Retention 15 d / 1 GB (image CMD).
+    volumes:
+      - prometheus-data:/prometheus
+    networks: [metrics]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  grafana:
+    <<: *defaults
+    build: ./infra/grafana # Alpine package, rebuilt with the OS fixes (D-58, D-38)
+    image: medicab/grafana:local
+    profiles: [monitoring]
+    # On the server's loopback only (D-66 amends D-28): never reachable from the network.
+    ports:
+      - '127.0.0.1:3000:3000'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Generated by `make env`. Not `:?`: a .env from before T-64 keeps working for every
+      # other command; the image refuses to start without it (never Grafana's default password).
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_AUTH_BASIC_ENABLED: 'true'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_USERS_ALLOW_ORG_CREATE: 'false'
+      GF_USERS_DEFAULT_LANGUAGE: fr-FR
+      GF_SECURITY_DISABLE_GRAVATAR: 'true'
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      # No outbound call (D-66): no analytics, update checks, news or plugin catalogue.
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: 'false'
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: 'false'
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: Africa/Casablanca
+    volumes:
+      - grafana-data:/var/lib/grafana
+    # `public` only for the loopback port; data comes from Prometheus on `metrics`.
+    networks: [metrics, public]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/api/health']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  internal:
+    internal: true
+  public: {}
+  ai-egress: {}
+  metrics:
+    internal: true
+
+volumes:
+  pgdata: {}
+  tls: {}
+  api-static: {}
+  ollama: {}
+  whisper-models: {}
+  ml-models: {}
+  prometheus-data: {}
+  grafana-data: {}

@@ -1,0 +1,20 @@
+# Runtime dependencies of the Django API (T-02). Exact pins; upgrade deliberately.
+Django==5.2.20
+djangorestframework==3.18.3
+djangorestframework_simplejwt==5.5.1
+django-filter==26.2
+drf-spectacular==0.30.0
+drf-spectacular-sidecar==2026.10.1
+argon2-cffi==25.1.0
+psycopg[binary]==3.3.9
+redis==8.2.0
+gunicorn==27.0.1
+httpx==0.29.0
+weasyprint==70.0
+# Daily e-mail reminders (T-56, EF-66, D-30); `[redis]` = the kombu Redis transport.
+celery[redis]==5.7.0
+# No-show forecast (T-62, EF-74, D-65): logistic regression, HistGradientBoosting, calibration;
+# brings numpy, scipy, joblib and threadpoolctl.
+scikit-learn==1.10.0
+# Supervision (T-64, ENF-26, D-66): /metrics for Prometheus, multiprocess mode under gunicorn.
+prometheus-client==0.27.0

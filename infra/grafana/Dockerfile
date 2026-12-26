@@ -4,7 +4,7 @@
 # the newest upstream tag (13.3.3) still shipped Go binaries (grafana and its bundled
 # plugins) with HIGH findings that have a fix, while Alpine rebuilds its Go packages with the
 # patched toolchain. The upgrade layer picks up later rebuilds.
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
 # OS_PATCH_DATE: CI passes the build date so the cached upgrade layer (BuildKit `type=gha`)
 # is rebuilt at least once a day and picks up fixes published since (ENF-09).

@@ -1,7 +1,7 @@
 # PostgreSQL of the stack, rebuilt with the OS fixes published since the upstream image (ENF-09,
 # D-38, D-58): CI scans it like our own images. Keep the major version in step with the test
 # database (scripts/test-db.sh) and the backups (pg_dump of this image).
-FROM postgres:16.16-alpine3.24
+FROM postgres:19.0-alpine3.24
 
 # OS_PATCH_DATE: CI passes the build date so the cached upgrade layer (BuildKit `type=gha`)
 # is rebuilt at least once a day and picks up fixes published since (ENF-09).

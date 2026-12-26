@@ -1,0 +1,242 @@
+# MediCAB pipeline (T-06, cahier §12.3, CA-07, ENF-08, ENF-09, ENF-29).
+# Runs on every pull request and on pushes to main. No deploy step (D-36).
+# Lighthouse CI (T-58, ENF-17) runs on main and on pull requests (§12.3 step 7, §13); image
+# publication on main comes later. k6 runs on demand before the acceptance run (§12.3, D-36).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '24'
+  PRE_COMMIT_VERSION: '4.7.0'
+  PIP_AUDIT_VERSION: '2.10.1'
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+  TRIVY_IMAGE: aquasec/trivy:0.76.2
+  # Interpreter the Makefile uses to create the virtualenvs: the one from setup-python.
+  PY312: python
+  # Test databases are always created from scratch in CI (local runs reuse them: Makefile).
+  PYTEST_DB: --create-db
+  # Compose with the CI override (GitHub Actions layer cache).
+  COMPOSE_CI: docker compose -f compose.yaml -f infra/compose/ci.yml
+
+jobs:
+  # 1. Lint, format and types: ruff, ruff format, mypy, ESLint, Prettier, tsc --strict.
+  lint:
+    name: Lint, format, types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements*.txt
+            ai-service/requirements*.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: python -m pip install "pre-commit==${PRE_COMMIT_VERSION}"
+      - run: make venv
+      - name: make lint
+        run: make lint
+        env:
+          # gitleaks scans the full history in the security job.
+          SKIP: gitleaks
+
+  # 2. Unit and API tests with the coverage gates (backend / AI >= 80 %, frontend >= 70 %).
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements*.txt
+            ai-service/requirements*.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Pango and a font for WeasyPrint (PDF export tests, D-15)
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
+      - run: make venv
+      - name: make test (PostgreSQL 16 in Docker, coverage gates)
+        run: make test
+      - name: Production build and bundle size (ENF-15)
+        run: make bundle-size
+
+  # 3. Contract: the committed OpenAPI schema and Angular client match the backend (ENF-29).
+  api-contract:
+    name: API client drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements*.txt
+            ai-service/requirements*.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make venv
+      - run: make api-client-check
+
+  # 4. Security: secrets (ENF-08) and vulnerable dependencies (ENF-09), fail on HIGH/CRITICAL.
+  security:
+    name: Security scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # gitleaks scans every commit, not only the last one
+      - name: gitleaks (full git history)
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --redact --no-banner --verbose
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit (backend, AI service, e2e)
+        run: |
+          python -m pip install "pip-audit==${PIP_AUDIT_VERSION}"
+          # D-67: Pillow CVE-2026-137940 has no fixed release; ImageMath is never used.
+          # Temporary, expires 31 Jan 2027 (infra/tests/test_ci.py fails after that date).
+          pip-audit --strict -r backend/requirements-dev.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
+          pip-audit --strict -r ai-service/requirements-dev.txt
+          pip-audit --strict -r e2e/requirements.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: npm audit (fails on high or critical)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: npm audit of the e2e tooling (axe-core)
+        working-directory: e2e
+        run: npm audit --audit-level=high
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: trivy-db-${{ runner.os }}-
+      - name: Trivy filesystem scan (HIGH, CRITICAL)
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy"
+          "$TRIVY_IMAGE" fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+          --no-progress /repo
+
+  # 5. Docker images with the BuildKit layer cache, then Trivy on the built images (ENF-09).
+  docker:
+    name: Docker build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4 # exposes the Actions cache to BuildKit
+      - name: Create .env (compose.yaml requires its secrets, even to build)
+        run: make env
+      - name: Build the images
+        # OS_PATCH_DATE invalidates the cached OS-upgrade layer once a day (Debian/Alpine fixes).
+        # Profile `monitoring`: the Prometheus and Grafana images are built and scanned too (T-64).
+        env:
+          COMPOSE_PROFILES: monitoring
+        run: $COMPOSE_CI build --build-arg OS_PATCH_DATE=$(date -u +%F)
+      - name: promtool check config and rules (T-64, ENF-26)
+        run: |
+          docker run --rm --entrypoint promtool medicab/prometheus:local check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool medicab/prometheus:local check rules /etc/prometheus/alerts.yml
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: trivy-db-${{ runner.os }}-
+      - name: Trivy image scan (HIGH, CRITICAL with a fix available — D-38)
+        run: |
+          # D-58: postgres, redis and mailpit are rebuilt with the OS fixes and scanned too.
+          # T-64 (D-66): so are prometheus and grafana (profile `monitoring`).
+          for image in medicab/nginx:local medicab/backend:local medicab/ai-service:local \
+            medicab/postgres:local medicab/redis:local medicab/mailpit:local \
+            medicab/prometheus:local medicab/grafana:local; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image \
+              --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+              --no-progress "$image"
+          done
+
+  # 6. Full stack (`make up`), then the Playwright suite: smoke, one journey per role, the
+  #    Ollama outage (CA-06) and axe-core at 768 / 1440 px (T-47). The job name is kept.
+  e2e:
+    name: Stack + Playwright smoke
+    needs: docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: e2e/requirements.txt
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/requirements.txt') }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: make up (images from the layer cache)
+        run: make up COMPOSE="$COMPOSE_CI"
+      - name: Playwright and Chromium
+        run: |
+          make e2e-venv
+          e2e/.venv/bin/python -m playwright install-deps chromium
+      - name: make e2e
+        run: make e2e
+      # ENF-17 (T-58): demo data for the demo secretary, then Lighthouse CI, median of 3 runs.
+      - name: Lighthouse CI (main and pull requests)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
+        run: |
+          $COMPOSE_CI run --rm --no-deps backend python manage.py seed --reset
+          make lighthouse
+      - name: Stack logs on failure
+        if: failure()
+        run: $COMPOSE_CI logs --no-color --tail=200
+      - name: make down
+        if: always()
+        run: make down

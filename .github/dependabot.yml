@@ -1,0 +1,39 @@
+# Dependabot (ENF-09): weekly update PRs for dependencies, grouped to limit noise.
+# Every PR runs the full CI (pip-audit, npm audit, Trivy) before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: ci }
+    labels: [dependencies, devops]
+    groups:
+      actions: { patterns: ['*'] }
+
+  - package-ecosystem: pip
+    directories: [/backend, /ai-service, /e2e]
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: build }
+    labels: [dependencies]
+    open-pull-requests-limit: 5
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directories: [/frontend, /e2e]
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: build }
+    labels: [dependencies]
+    open-pull-requests-limit: 5
+    groups:
+      angular:
+        patterns: ['@angular/*', '@angular-devkit/*', '@schematics/angular']
+      npm-minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories: [/backend, /ai-service, /frontend, /infra/*]
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: build }
+    labels: [dependencies, devops]

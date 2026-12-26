@@ -175,10 +175,13 @@ Password for all demo accounts (`DEMO_PASSWORD` in `.env`, never for real produc
 
 ## Demo Videos
 
-Watch MediCAB in action (hosted via GitHub Release assets to keep Git history lightweight):
+### Demo 1 — Application Walkthrough
 
-- **Demo Video 1 — Application Walkthrough:** [Download / Watch `medicab-demo-1.mp4`](https://github.com/beraabd/medicab/releases/download/demo-assets/medicab-demo-1.mp4)
-- **Demo Video 2 — Full Clinical & AI Flow:** [Download / Watch `medicab-demo-2.mp4`](https://github.com/beraabd/medicab/releases/download/demo-assets/medicab-demo-2.mp4)
+https://github.com/user-attachments/assets/09803257-9d1a-4c10-bd88-6a0e6d10b677
+
+### Demo 2 — Clinical & AI Flow
+
+https://github.com/user-attachments/assets/c51df039-434c-4ba3-ab23-262a02f1b5ca
 
 ---
 

@@ -1,16 +1,16 @@
 # Runtime dependencies of the AI service (T-04). Exact pins; upgrade deliberately.
-fastapi==0.165.0
+fastapi==0.168.4
 # Transitive (fastapi requires >=1.44.0, unbounded): 1.46.0 changed the logs API that
 # fastapi/telemetry calls (get_logger TypeError on every request). Pinned below 1.46.
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.2
 pydantic==2.14.4
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
 httpx==0.29.0
-uvicorn[standard]==0.55.0
+uvicorn[standard]==0.58.0
 # Dictation (T-51, M-15, IA-10): local Whisper, French.
 faster-whisper==1.2.1
 # Transitive, pinned: ctranslate2 4.x needs CUDA 12 + cuDNN 9 on a GPU (Dockerfile ENABLE_CUDA).
-ctranslate2==4.9.2
+ctranslate2==4.9.4
 # Transitive (faster-whisper requires av>=11, unbounded): av 19 removed the `metadata_errors`
 # argument that faster-whisper 1.2.1 passes to av.open (TypeError on every decode).
 av==18.1.1

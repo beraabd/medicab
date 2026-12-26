@@ -4,7 +4,7 @@
 # 22 Dec 2026 every upstream tag (v3.17.0, v3.13.7) still shipped binaries built with a Go
 # stdlib and golang.org/x/net carrying HIGH findings that have a fix, while Alpine rebuilds its
 # Go packages with the patched toolchain. The upgrade layer picks up later rebuilds.
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
 # OS_PATCH_DATE: CI passes the build date so the cached upgrade layer (BuildKit `type=gha`)
 # is rebuilt at least once a day and picks up fixes published since (ENF-09).

@@ -4,7 +4,7 @@
   "description": "axe-core for the Playwright (Python) accessibility checks (T-47, CA-12) and Lighthouse CI (T-58, ENF-17). Exact pins.",
   "license": "UNLICENSED",
   "devDependencies": {
-    "@lhci/cli": "0.16.1",
+    "@lhci/cli": "0.18.0",
     "axe-core": "4.14.1"
   }
 }

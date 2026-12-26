@@ -10,7 +10,7 @@ COPY . .
 RUN npm run build
 
 # --- 2. nginx ----------------------------------------------------------------------------
-FROM nginx:1.30-alpine
+FROM nginx:1.31-alpine
 # openssl: self-signed certificate at first start when infra/certs has no mkcert cert (D-27).
 # OS_PATCH_DATE: CI passes the build date so the cached upgrade layer (BuildKit `type=gha`)
 # is rebuilt at least once a day and picks up fixes published since (ENF-09).

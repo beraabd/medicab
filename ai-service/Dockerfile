@@ -1,7 +1,7 @@
 # AI service image (T-05, D-29): FastAPI on uvicorn, non-root, reachable only from Django.
 # Dictation (T-51, D-59): faster-whisper on the CPU by default. `ENABLE_CUDA=1` (set by
 # infra/compose/gpu.yml when the host has an NVIDIA GPU) adds the CUDA 12 / cuDNN 9 libraries.
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
